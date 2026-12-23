@@ -192,7 +192,11 @@ class _HybridRow(dict[str, Any]):
 
 
 def _postgres_row_factory(cursor: Any) -> Any:
-    names = [column.name for column in cursor.description]
+    # psycopg invokes the configured row factory for statements that do not
+    # return rows (DDL and INSERT/UPDATE without RETURNING). Their cursors have
+    # no description, so provide an empty mapping factory instead of iterating
+    # over None during application startup.
+    names = [column.name for column in cursor.description] if cursor.description else []
     return lambda values: _HybridRow(names, values)
 
 
