@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-heading">
+  <div><div class="eyebrow">AUDIT TRAIL</div><h1>Activity</h1><p class="page-subtitle">Recent verification decisions and crawled source events.</p></div>
+</div>
+<section class="panel table-panel">
+  <div class="panel-heading"><div><h2>Decision history</h2><p>Append-only filtering and review events</p></div><span class="count-chip">{{ decisions|length }} shown</span></div>
+  {% if decisions %}
+  <div class="table-wrap"><table><thead><tr><th>Candidate</th><th>Outcome</th><th>Confidence</th><th>Reason</th><th>Recorded</th></tr></thead><tbody>
+  {% for row in decisions %}<tr><td class="ethiopic table-word">{{ row.surface_form }}</td><td><span class="badge badge-{{ row.outcome }}">{{ 'borderline' if row.outcome == 'review' else row.outcome }}</span></td><td>{{ "%.0f"|format(row.confidence * 100) }}%</td><td>{{ row.reason|replace('_', ' ') }}</td><td>{{ row.created_at_utc[:16]|replace('T', ' ') }}</td></tr>{% endfor %}
+  </tbody></table></div>
+  {% else %}<div class="empty-state"><span class="empty-symbol">↗</span><strong>No activity recorded</strong><p>Crawling and verification events will show here.</p></div>{% endif %}
+</section>
+<section class="panel table-panel">
+  <div class="panel-heading"><div><h2>Source history</h2><p>Checksummed corpus inputs</p></div></div>
+  {% if documents %}
+  <div class="table-wrap"><table><thead><tr><th>Source</th><th>Media type</th><th>SHA-256 prefix</th><th>Ingested</th></tr></thead><tbody>
+  {% for doc in documents %}<tr><td>{{ doc.source_uri.rsplit('/', 1)[-1] }}</td><td>{{ doc.media_type }}</td><td><code class="hash-cell">{{ doc.sha256[:16] }}…</code></td><td>{{ doc.ingested_at_utc[:16]|replace('T', ' ') }}</td></tr>{% endfor %}
+  </tbody></table></div>
+  {% else %}<div class="empty-state compact"><strong>No sources yet</strong><p>Crawled pages will appear here with their stored provenance.</p><a href="{{ url_for('crawler_page') }}">Open web crawler →</a></div>{% endif %}
+</section>
+{% endblock %}

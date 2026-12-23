@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-heading">
+  <div><div class="eyebrow">YOUR WORKSPACE</div><h1>Overview</h1><p class="page-subtitle">Build a useful Amharic lexicon from crawled evidence and linguistic verification.</p></div>
+</div>
+
+<section class="welcome-banner">
+  <div class="welcome-copy">
+    <div class="banner-kicker"><span class="banner-dot"></span> AMHARIC NLP PIPELINE</div>
+    <h2>From Fidel to<br><em>verified vocabulary.</em></h2>
+    <p>Crawl public pages politely, collect language evidence, then verify the forms worth keeping.</p>
+    <a class="button button-light" href="{{ url_for('crawler_page') }}">Open web crawler <span>↗</span></a>
+  </div>
+  <div class="fidel-art" aria-label="Decorative Ethiopic script">
+    <span class="fidel-large">አ</span><span class="fidel-side">ማርኛ</span><span class="fidel-small">ፊደል · ቋንቋ</span>
+    <div class="orb orb-one"></div><div class="orb orb-two"></div>
+  </div>
+</section>
+
+<div class="section-heading"><div><h2>Pipeline snapshot</h2><p>Current state of this local database</p></div><span class="updated-label"><span class="status-dot"></span> Live</span></div>
+<section class="metric-grid">
+  <article class="metric-card"><div class="metric-top"><span class="metric-icon icon-indigo">▤</span><span class="metric-label">Source pages</span></div><strong>{{ stats.documents|number }}</strong><small>stored language sources</small></article>
+  <article class="metric-card"><div class="metric-top"><span class="metric-icon icon-teal">Aa</span><span class="metric-label">Lexicon forms</span></div><strong>{{ stats.lexicon_words|number }}</strong><small>unique normalized keys</small></article>
+  <article class="metric-card"><div class="metric-top"><span class="metric-icon icon-orange">✓</span><span class="metric-label">Verified words</span></div><strong>{{ stats.verified_words|number }}</strong><small>accepted forms</small></article>
+</section>
+
+<div class="dashboard-columns">
+  <section class="panel">
+    <div class="panel-heading"><div><h2>Recent source documents</h2><p>Latest stored language sources</p></div><a class="text-link" href="{{ url_for('crawler_page') }}">Open crawler <span>→</span></a></div>
+    {% if documents %}
+      <div class="document-list">
+        {% for doc in documents %}
+          <div class="document-row"><span class="file-icon">{{ 'PDF' if doc.media_type == 'application/pdf' else 'TXT' }}</span><div class="document-name"><strong>{{ doc.source_uri.rsplit('/', 1)[-1] }}</strong><small>{{ doc.media_type }}</small></div><time>{{ doc.ingested_at_utc[:10] }}</time></div>
+        {% endfor %}
+      </div>
+    {% else %}
+      <div class="empty-state compact"><span class="empty-symbol">▤</span><strong>No sources yet</strong><p>Seed public pages in the crawler to collect Amharic language evidence.</p><a href="{{ url_for('crawler_page') }}">Open web crawler →</a></div>
+    {% endif %}
+  </section>
+  <section class="panel activity-panel">
+    <div class="panel-heading"><div><h2>Latest decisions</h2><p>Verification activity</p></div><a class="text-link" href="{{ url_for('activity') }}">See activity <span>→</span></a></div>
+    {% if decisions %}
+      <div class="decision-list">
+        {% for decision in decisions %}
+          <div class="decision-row"><span class="outcome-dot {{ decision.outcome }}"></span><div class="decision-text"><strong class="ethiopic">{{ decision.surface_form }}</strong><small>{{ decision.reason|replace('_', ' ') }}</small></div><span class="badge badge-{{ decision.outcome }}">{{ 'borderline' if decision.outcome == 'review' else decision.outcome }}</span></div>
+        {% endfor %}
+      </div>
+    {% else %}
+      <div class="empty-state compact"><span class="empty-symbol">⌕</span><strong>No decisions yet</strong><p>Verify a candidate batch to start the audit trail.</p><a href="{{ url_for('verify') }}">Open verifier →</a></div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

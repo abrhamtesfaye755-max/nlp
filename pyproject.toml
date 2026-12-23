@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "amharic-wordgen"
+version = "0.1.0"
+description = "Local Amharic corpus crawler and verification workspace"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+fuzzy = ["rapidfuzz>=3"]
+parquet = ["pyarrow>=15"]
+neural = ["transformers>=4", "torch>=2"]
+web = ["Flask>=3.0", "gunicorn>=23"]
+postgres = ["psycopg[binary]>=3.2"]
+crawler = ["playwright>=1.40"]
+dev = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+include = ["amharic_wordgen*"]

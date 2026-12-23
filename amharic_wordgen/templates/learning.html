@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-heading">
+  <div><div class="eyebrow">CORPUS-DERIVED · PERSISTED</div><h1>Learned model</h1><p class="page-subtitle">Saved character and word language models plus boundary morphology hypotheses trained from cleaned, deduplicated Amharic pages collected by the crawler.</p></div>
+  <form method="post"><button class="button button-primary" type="submit">Rebuild model <span>↻</span></button></form>
+</div>
+
+{% if snapshot %}
+<section class="result-metrics">
+  <div><span class="result-stat accept-stat">{{ snapshot.metrics.unique_ethiopic_forms|number }}</span><small>unique forms learned</small></div>
+  <div><span class="result-stat review-stat">{{ snapshot.metrics.token_occurrences|number }}</span><small>token occurrences</small></div>
+  <div><span class="result-stat">{{ snapshot.metrics.documents|number }}</span><small>source documents</small></div>
+  <div><span class="result-stat">{{ morphemes|length|number }}</span><small>boundary hypotheses shown</small></div>
+</section>
+<section class="panel table-panel">
+  <div class="panel-heading"><div><h2>Saved brain snapshot</h2><p>Reloaded from SQLite and used by candidate verification</p></div><span class="badge badge-accept">persisted</span></div>
+  <div class="learn-summary">
+    <div><small>Model</small><strong>{{ snapshot.model_type }}</strong></div>
+    <div><small>Trained at (UTC)</small><strong>{{ snapshot.trained_at_utc[:19]|replace('T', ' ') }}</strong></div>
+    <div><small>Content SHA-256</small><code>{{ snapshot.content_sha256 }}</code></div>
+    <div><small>Character LM</small><strong>Order {{ snapshot.metrics.lm_order }} · add-k smoothed</strong></div>
+    <div><small>Word LM</small><strong>Order {{ snapshot.metrics.word_lm_order }} · {{ snapshot.metrics.sentences_learned|number }} sentence segments</strong></div>
+    <div><small>Duplicate token occurrences</small><strong>{{ snapshot.metrics.duplicate_token_occurrences_removed|number }} excluded from unique forms</strong></div>
+  </div>
+  <div class="actions" style="margin-top:12px"><a class="text-link" href="{{ url_for('score_text') }}">Score an Amharic sentence with this model →</a></div>
+</section>
+{% else %}
+<section class="panel table-panel"><div class="empty-state"><span class="empty-symbol">◉</span><strong>No learned model yet</strong><p>Collect Amharic pages with the crawler, then rebuild after corpus evidence is available.</p><a href="{{ url_for('crawler_page') }}">Open web crawler →</a></div></section>
+{% endif %}
+
+<section class="panel table-panel">
+  <div class="panel-heading"><div><h2>Corpus-derived morphology candidates</h2><p>Productive boundary substrings with repeated stem support. These are hypotheses, not confirmed affixes.</p></div><span class="count-chip">{{ morphemes|length }} shown</span></div>
+  {% if morphemes %}<div class="table-wrap"><table><thead><tr><th>Type</th><th>Form</th><th>Distinct stems</th><th>Token support</th><th>Examples</th></tr></thead><tbody>
+    {% for item in morphemes %}<tr><td>{{ item.kind|replace('_hypothesis', '')|replace('_', ' ') }}</td><td class="ethiopic table-word">{{ item.form }}</td><td>{{ item.supporting_stem_types|number }}</td><td>{{ item.token_support|number }}</td><td class="ethiopic">{{ item.examples|join(' · ') }}</td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<div class="empty-state compact"><strong>Not enough corpus evidence for boundary candidates</strong><p>At least three distinct stems must support a substring.</p></div>{% endif %}
+</section>
+<div class="info-strip"><span class="info-mark">i</span><div><strong>What this model can learn</strong><p>It learns character transition likelihoods and recurring word-edge patterns directly from corpus counts without hand-labeling. Amharic templatic root structure, clitics, and grammatical analyses require a dedicated finite-state or neural analyzer; this page does not present substring guesses as linguistic truth.</p></div></div>
+{% endblock %}

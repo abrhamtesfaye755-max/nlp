@@ -1,0 +1,4 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="panel empty-review"><div class="empty-symbol">!</div><h2>{{ title }}</h2><p>{{ message }}</p><a class="button button-primary" href="{{ url_for('dashboard') }}">Back to overview</a></section>
+{% endblock %}

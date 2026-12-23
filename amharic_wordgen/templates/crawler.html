@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-heading">
+  <div><div class="eyebrow">DISCOVERY · POLITE PUBLIC WEB CRAWLING</div><h1>Amharic web crawler</h1><p class="page-subtitle">Add public seed pages, then let the local worker follow relevant links and build corpus evidence.</p></div>
+  <span id="crawl-state" class="step-tag">{{ status.run.state if status.run else 'IDLE' }}</span>
+</div>
+
+<section class="result-metrics crawl-metrics">
+  <div><span id="metric-pages" class="result-stat">{{ status.metrics.pages|number }}</span><small>pages processed</small></div>
+  <div><span id="metric-hit-rate" class="result-stat">{{ "%.1f"|format(status.amharic_hit_rate * 100) }}%</span><small>Amharic hit rate</small></div>
+  <div><span id="metric-rate" class="result-stat">{{ "%.2f"|format(status.pages_per_second) }}</span><small>pages / second</small></div>
+  <div><span id="metric-tokens" class="result-stat">{{ status.metrics.tokens|number }}</span><small>token occurrences</small></div>
+  <div><span id="metric-unique" class="result-stat">{{ stats.lexicon_words|number if stats is defined else 0 }}</span><small>unique lexicon forms</small></div>
+  <div><span id="metric-queue" class="result-stat">{{ status.metrics.queued|number }}</span><small>queued URLs</small></div>
+</section>
+
+<div class="crawler-layout">
+  <section class="panel form-panel">
+    <div class="panel-heading"><div><h2>Start a crawl</h2><p>Seed URLs are explicit; the worker never starts network activity by itself.</p></div><span class="step-tag">01 / SEEDS</span></div>
+    <form method="post" class="stack-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="action" value="start">
+      <label>Public seed URLs<textarea name="seeds" rows="5" placeholder="https://example.org/amharic-news&#10;https://example.net/sitemap.xml"></textarea><small>One URL per line. RSS and sitemap XML links are followed. Only public HTTP/HTTPS destinations are allowed.</small></label>
+      <div class="crawler-fields">
+        <label>Maximum depth<input type="number" name="max_depth" min="0" max="20" value="2"></label>
+        <label>Page budget<input type="number" name="max_pages" min="1" max="1000000" value="1000"></label>
+        <label>Pages per domain<input type="number" name="max_pages_per_domain" min="1" max="1000000" value="200"></label>
+        <label>Domain cap<input type="number" name="max_domains" min="1" max="500" value="10"></label>
+        <label>Concurrency<input type="number" name="concurrency" min="1" max="16" value="3"></label>
+        <label>Delay / domain (sec)<input type="number" name="per_domain_delay" min="0.5" max="120" step="0.5" value="2"></label>
+        <label>Ethiopic letter ratio<input type="number" name="min_script_ratio" min="0.01" max="1" step="0.01" value="0.10"></label>
+        <label>Disk quota (MB)<input type="number" name="disk_quota_mb" min="64" value="2048"></label>
+      </div>
+      <label class="check-row"><input type="checkbox" name="use_browser_fallback"><span><strong>Render JavaScript pages</strong><small>Optional Playwright Chromium; fetches remain subject to robots, public-IP, byte and timeout limits.</small></span></label>
+      <button class="button button-primary full-button" type="submit">Start crawler <span>→</span></button>
+    </form>
+  </section>
+  <aside class="side-column">
+    <section class="panel form-panel"><div class="panel-heading"><div><h2>Worker controls</h2><p>Pause preserves the URL frontier in SQLite.</p></div></div>
+      <div class="crawl-controls">
+        {% for action, label, css in [('pause', 'Pause', 'button'), ('resume', 'Resume', 'button button-primary'), ('stop', 'Stop', 'button button-danger')] %}
+        <form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="action" value="{{ action }}"><button class="{{ css }}" type="submit">{{ label }}</button></form>
+        {% endfor %}
+      </div>
+      <form method="post" class="stack-form add-seeds-form"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="action" value="add_seeds"><label>Add seed URLs<textarea name="seeds" rows="3" placeholder="https://public.example/am/..."></textarea></label><button class="button" type="submit">Add to active frontier</button></form>
+    </section>
+    <section class="tip-card"><span class="tip-icon">i</span><div><strong>Local policy and site terms</strong><p>Robots.txt is checked with fail-closed behavior on errors. The crawler identifies itself, uses the configured delay and domain caps, skips media/PDF/DOCX files, and records a content hash. Review site terms, licenses, copyright, and permitted reuse before publishing or redistributing collected material.</p></div></section>
+  </aside>
+</div>
+
+<section class="panel table-panel export-panel">
+  <div class="panel-heading"><div><h2>Download vocabulary</h2><p>Exports stream from the indexed word table; ZIP uses a temporary disk-backed bundle.</p></div><span class="count-chip">{{ stats.lexicon_words|number }} unique forms</span></div>
+  <form class="export-filter" method="get" action="{{ url_for('crawler_export', export_format='csv') }}">
+    <label>Dataset<select name="dataset"><option value="raw">Unverified corpus words</option><option value="verified">Verified words</option><option value="all">All words with status</option></select></label>
+    <label>Minimum frequency<input name="min_frequency" type="number" min="1" value="1"></label>
+    <label>Minimum length<input name="min_length" type="number" min="1" value="1"></label>
+    <label>Maximum length<input name="max_length" type="number" min="1" value="100"></label>
+    <div class="export-actions">
+      {% for fmt in ['txt', 'csv', 'jsonl', 'zip'] %}<button class="button" type="submit" formaction="{{ url_for('crawler_export', export_format=fmt) }}">{{ fmt|upper }} ↓</button>{% endfor %}
+    </div>
+  </form>
+</section>
+
+<section class="panel table-panel">
+  <div class="panel-heading"><div><h2>Recent crawled pages</h2><p>Language score, extraction result and rejection reason</p></div><span id="metric-domains" class="count-chip">{{ status.metrics.domains }} domains</span></div>
+  {% if pages %}<div class="table-wrap"><table><thead><tr><th>Page</th><th>HTTP</th><th>Ethiopic ratio</th><th>Tokens</th><th>Result</th></tr></thead><tbody>
+    {% for page in pages %}<tr><td class="crawler-url"><a href="{{ page.canonical_url }}" target="_blank" rel="noreferrer noopener">{{ page.title or page.canonical_url }}</a><small>{{ page.canonical_url }}</small></td><td>{{ page.status_code }}</td><td>{{ "%.1f"|format(page.lang_score * 100) }}%</td><td>{{ page.token_count|number }}</td><td><span class="badge {{ 'badge-accept' if page.accepted else 'badge-review' if page.rejection_reason else 'badge-reject' }}">{{ 'Amharic' if page.accepted else (page.rejection_reason|replace('_', ' ') if page.rejection_reason else 'skipped') }}</span></td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<div class="empty-state compact"><strong>No crawl pages yet</strong><p>Enter public seed URLs above. The crawler starts only when you submit the Start crawler form.</p></div>{% endif %}
+</section>
+
+<div class="info-strip"><span class="info-mark">i</span><div><strong>Automatic discovery begins from supplied seeds</strong><p>The worker prioritizes Amharic hints in titles and links, follows same or cross-domain public links within caps, and stores discovered URLs before fetching them. DNS results are checked and the HTTP socket is pinned to an allowed public address to reduce rebinding attacks. This is a local single-worker crawler; use a proxy firewall and isolated service account for large production runs.</p></div></div>
+
+<script>
+(() => {
+  const update = async () => {
+    try {
+      const response = await fetch('{{ url_for("crawler_status_api") }}', {cache: 'no-store'});
+      if (!response.ok) return;
+      const data = await response.json();
+      const m = data.metrics || {};
+      const set = (id, value) => { const node = document.getElementById(id); if (node) node.textContent = value; };
+      set('crawl-state', data.run ? data.run.state.toUpperCase() : 'IDLE');
+      set('metric-pages', Number(m.pages || 0).toLocaleString());
+      set('metric-hit-rate', `${(Number(data.amharic_hit_rate || 0) * 100).toFixed(1)}%`);
+      set('metric-rate', Number(data.pages_per_second || 0).toFixed(2));
+      set('metric-tokens', Number(m.tokens || 0).toLocaleString());
+      set('metric-unique', Number(data.lexicon_words || 0).toLocaleString());
+      set('metric-queue', Number(m.queued || 0).toLocaleString());
+      set('metric-domains', `${Number(m.domains || 0).toLocaleString()} domains`);
+    } catch (_) { /* transient local request; next poll refreshes */ }
+  };
+  window.setInterval(update, 2000);
+})();
+</script>
+{% endblock %}

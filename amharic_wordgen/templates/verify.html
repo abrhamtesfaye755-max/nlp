@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-heading">
+  <div><div class="eyebrow">CONVERGENCE · FILTERING</div><h1>Verify candidates</h1><p class="page-subtitle">Combine exact lexicon evidence, morphology hooks, and character-level likelihood.</p></div>
+  <span class="step-tag">03 / VERIFY</span>
+</div>
+
+<div class="verify-layout">
+  <section class="panel form-panel">
+    <div class="panel-heading"><div><h2>Candidate batch</h2><p>Enter one Ethiopic form per line, up to 500 per run.</p></div></div>
+    <form method="post" class="stack-form">
+      <label>Words to verify<textarea class="candidate-textarea ethiopic" name="candidates" rows="9" placeholder="አማርኛ&#10;ቋንቋ&#10;…">{{ request.form.get('candidates', '') }}</textarea><small>Invalid or non-Ethiopic entries are rejected and recorded.</small></label>
+      <label>Character LM minimum average log probability<input type="number" name="min_char_logprob" step="0.1" value="{{ request.form.get('min_char_logprob', '-4.0') }}"><small>Illustrative default. Tune against held-out Amharic positives and hard negatives.</small></label>
+      <label class="check-row"><input type="checkbox" name="accept_exact" {{ 'checked' if request.form.get('accept_exact') == 'on' else '' }}><span><strong>Auto-accept exact corpus matches</strong><small>Enable only if the lexicon sources are trusted. Otherwise exact hits stay marked as borderline in the audit trail.</small></span></label>
+      <button class="button button-primary full-button" type="submit">Run verification <span>→</span></button>
+    </form>
+  </section>
+  <aside class="verify-summary">
+    <div class="verify-art"><span>አ</span><span>?</span><i></i></div>
+    <div class="panel verify-guide"><div class="guide-row"><span class="guide-num">01</span><div><strong>Exact evidence</strong><p>Trusted hits can be accepted; uncertain corpus hits stay marked as borderline.</p></div></div><div class="guide-row"><span class="guide-num">02</span><div><strong>Language plausibility</strong><p>Character LM scores are evidence, not proof that a form is a word.</p></div></div><div class="guide-row"><span class="guide-num">03</span><div><strong>Decision history</strong><p>Every result remains in the activity audit trail.</p></div></div></div>
+  </aside>
+</div>
+
+{% if counts %}
+<section class="result-metrics">
+  <div><span class="result-stat accept-stat">{{ counts.accepted }}</span><small>accepted</small></div>
+  <div><span class="result-stat borderline-stat">{{ counts.borderline }}</span><small>borderline</small></div>
+  <div><span class="result-stat reject-stat">{{ counts.rejected }}</span><small>rejected</small></div>
+</section>
+<section class="panel table-panel">
+  <div class="panel-heading"><div><h2>Batch decisions</h2><p>Every result is persisted in the activity audit trail.</p></div></div>
+  <div class="table-wrap"><table><thead><tr><th>Surface</th><th>Decision</th><th>Confidence</th><th>Evidence</th></tr></thead><tbody>
+    {% for row in results %}<tr><td class="ethiopic table-word">{{ row.surface }}</td><td><span class="badge badge-{{ row.outcome }}">{{ 'borderline' if row.outcome == 'review' else row.outcome }}</span></td><td>{{ "%.0f"|format(row.confidence * 100) }}%</td><td>{{ row.reason|replace('_', ' ') }}</td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% endif %}
+{% endblock %}

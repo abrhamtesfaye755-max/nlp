@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-heading">
+  <div><div class="eyebrow">NORMALIZED · DEDUPLICATED</div><h1>Unique Amharic words</h1><p class="page-subtitle">One canonical Ethiopic form per row. English and non-Ethiopic text are not included.</p></div>
+  <div class="actions"><a class="button" href="{{ url_for('download_unique_words_text') }}">Unique words TXT ↓</a><a class="button button-primary" href="{{ url_for('download_lexicon') }}">Unique words CSV ↓</a></div>
+</div>
+<section class="panel table-panel">
+  <div class="panel-heading"><div><h2>Reference lexicon</h2><p>Token frequency preserves corpus evidence; the canonical key removes duplicates.</p></div><span class="count-chip">{{ total|number }} unique words</span></div>
+  {% if rows %}<div class="table-wrap"><table><thead><tr><th>Canonical word</th><th>Frequency</th><th>Documents</th></tr></thead><tbody>
+    {% for row in rows %}<tr><td class="ethiopic table-word">{{ row.surface_form }}</td><td>{{ row.frequency|number }}</td><td>{{ row.document_count|number }}</td></tr>{% endfor %}
+  </tbody></table></div>
+  <div class="actions pager-actions"><span class="hint">Showing {{ start + 1 }}–{{ start + rows|length }} of {{ total|number }}</span><a class="button {{ 'button-disabled' if start == 0 else '' }}" href="{{ url_for('lexicon', start=[0, start-limit]|max) }}">Previous</a><a class="button {{ 'button-disabled' if start + rows|length >= total else '' }}" href="{{ url_for('lexicon', start=start+limit) }}">Next</a></div>
+  {% else %}<div class="empty-state"><span class="empty-symbol">≡</span><strong>No words indexed</strong><p>Collect Amharic source pages with the crawler to build the unique word list.</p><a href="{{ url_for('crawler_page') }}">Open web crawler →</a></div>{% endif %}
+</section>
+{% endblock %}

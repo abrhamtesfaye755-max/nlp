@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-heading">
+  <div><div class="eyebrow">LANGUAGE MODEL · SCORING</div><h1>Score Amharic text</h1><p class="page-subtitle">Compare Ethiopic sentence sequences against word transitions learned from crawler-collected pages.</p></div>
+  <span class="step-tag">WORD TRIGRAM</span>
+</div>
+<section class="panel form-panel score-panel">
+  <form method="post" class="stack-form">
+    <label>Words or sentences<textarea class="candidate-textarea ethiopic" name="text" rows="7" placeholder="እንዴት ነህ።&#10;ቋንቋ በሰዎች መካከል ይጠቀማል።">{{ supplied }}</textarea><small>English and non-Ethiopic characters are removed before scoring. Each line or Ethiopic sentence mark is scored as a separate segment.</small></label>
+    <button class="button button-primary" type="submit">Score with saved model <span>→</span></button>
+  </form>
+</section>
+{% if scores %}
+<section class="panel table-panel">
+  <div class="panel-heading"><div><h2>Corpus likelihood</h2><p>Lower perplexity means the sequence is less surprising under this corpus model. Scores are comparative, not a grammaticality verdict.</p></div><span class="count-chip">{{ scores|length }} segments</span></div>
+  <div class="table-wrap"><table><thead><tr><th>Cleaned segment</th><th>Words</th><th>Mean log probability</th><th>Perplexity</th></tr></thead><tbody>
+    {% for item in scores %}<tr><td class="ethiopic table-word">{{ item.text }}</td><td>{{ item.word_count|number }}</td><td>{{ "%.4f"|format(item.log_probability) }}</td><td>{{ "%.2f"|format(item.perplexity) }}</td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% endif %}
+<div class="info-strip"><span class="info-mark">i</span><div><strong>Interpret the score in context</strong><p>The word trigram uses add-k smoothing and learns from observed sentence boundaries. This baseline has no held-out calibration set yet, so use the score to rank text, not to automatically accept or reject a sentence.</p></div></div>
+{% endblock %}
