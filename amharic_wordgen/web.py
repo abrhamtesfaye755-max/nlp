@@ -408,6 +408,11 @@ def create_app(db_path: str | None = None) -> Flask:
 
     @app.get("/health")
     def health() -> Any:
+        try:
+            store.ping()
+        except Exception:
+            app.logger.exception("Database health check failed")
+            return jsonify({"status": "error", "database": app.config["DB_LABEL"]}), 503
         return jsonify({"status": "ok", "database": app.config["DB_LABEL"]})
 
     return app

@@ -203,18 +203,30 @@ def _postgres_row_factory(cursor: Any) -> Any:
 class _PostgresConnection:
     """Small psycopg adapter that keeps the store's SQLite-shaped call sites."""
 
-    def __init__(self, raw: Any) -> None:
+    def __init__(self, raw: Any, dsn: str) -> None:
         self.raw = raw
+        self._dsn = dsn
+        self._closed = False
 
-    @classmethod
-    def connect(cls, dsn: str) -> "_PostgresConnection":
+    @staticmethod
+    def _open_raw(dsn: str) -> Any:
         try:
             import psycopg
         except ImportError as exc:  # pragma: no cover - depends on deployment extras
             raise RuntimeError(
                 "PostgreSQL storage requires psycopg; install the [postgres] extra"
             ) from exc
-        return cls(psycopg.connect(dsn, autocommit=True, row_factory=_postgres_row_factory))
+        return psycopg.connect(dsn, autocommit=True, row_factory=_postgres_row_factory)
+
+    @classmethod
+    def connect(cls, dsn: str) -> "_PostgresConnection":
+        return cls(cls._open_raw(dsn), dsn)
+
+    def _ensure_open(self) -> None:
+        if self._closed:
+            raise RuntimeError("PostgreSQL connection has been closed")
+        if self.raw.closed:
+            self.raw = self._open_raw(self._dsn)
 
     @staticmethod
     def _translate(sql: str) -> str:
@@ -233,9 +245,22 @@ class _PostgresConnection:
         return sql.replace("?", "%s")
 
     def execute(self, sql: str, params: Iterable[Any] = ()) -> Any:
-        return self.raw.execute(self._translate(sql), tuple(params))
+        translated = self._translate(sql)
+        values = tuple(params)
+        self._ensure_open()
+        try:
+            return self.raw.execute(translated, values)
+        except Exception as exc:
+            # A serverless pooler can expire an idle client connection. If
+            # psycopg already marked it closed before sending this statement,
+            # reconnect and retry it once. Other execution failures propagate.
+            if "connection is closed" not in str(exc).lower() or not self.raw.closed:
+                raise
+            self._ensure_open()
+            return self.raw.execute(translated, values)
 
     def executemany(self, sql: str, params: Iterable[Iterable[Any]]) -> Any:
+        self._ensure_open()
         return self.raw.executemany(self._translate(sql), params)
 
     def executescript(self, script: str) -> None:
@@ -250,6 +275,7 @@ class _PostgresConnection:
         self.execute("ROLLBACK")
 
     def close(self) -> None:
+        self._closed = True
         self.raw.close()
 
 
@@ -296,6 +322,11 @@ class CandidateStore:
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+
+    def ping(self) -> None:
+        """Check database reachability, reopening an expired Neon connection."""
+        with self._lock:
+            self._conn.execute("SELECT 1").fetchone()
 
     def __enter__(self) -> "CandidateStore":
         return self
