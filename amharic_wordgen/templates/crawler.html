@@ -62,9 +62,22 @@
 </section>
 
 <section class="panel table-panel">
-  <div class="panel-heading"><div><h2>Recent crawled pages</h2><p>Language score, extraction result and rejection reason</p></div><span id="metric-domains" class="count-chip">{{ status.metrics.domains }} domains</span></div>
+  <div class="panel-heading"><div><h2>Recent crawled pages</h2><p>HTTP codes come from the remote site. The crawler skips pages disallowed by robots.txt, and fails closed if it cannot confirm the rules; neither case is an app server error.</p></div><span id="metric-domains" class="count-chip">{{ status.metrics.domains }} domains</span></div>
   {% if pages %}<div class="table-wrap"><table><thead><tr><th>Page</th><th>HTTP</th><th>Ethiopic ratio</th><th>Tokens</th><th>Result</th></tr></thead><tbody>
-    {% for page in pages %}<tr><td class="crawler-url"><a href="{{ page.canonical_url }}" target="_blank" rel="noreferrer noopener">{{ page.title or page.canonical_url }}</a><small>{{ page.canonical_url }}</small></td><td>{{ page.status_code }}</td><td>{{ "%.1f"|format(page.lang_score * 100) }}%</td><td>{{ page.token_count|number }}</td><td><span class="badge {{ 'badge-accept' if page.accepted else 'badge-review' if page.rejection_reason else 'badge-reject' }}">{{ 'Amharic' if page.accepted else (page.rejection_reason|replace('_', ' ') if page.rejection_reason else 'skipped') }}</span></td></tr>{% endfor %}
+    {% for page in pages %}<tr>
+      <td class="crawler-url"><a href="{{ page.canonical_url }}" target="_blank" rel="noreferrer noopener">{{ page.title or page.canonical_url }}</a><small>{{ page.canonical_url }}</small></td>
+      <td>{% if page.status_code %}{{ page.status_code }}{% elif page.rejection_reason == 'disallowed_by_robots' %}<span title="Robots.txt disallows this URL, or its rules could not be confirmed. No page request was sent.">Not fetched</span>{% else %}<span title="No HTTP response was received.">No response</span>{% endif %}</td>
+      <td>{{ "%.1f"|format(page.lang_score * 100) }}%</td>
+      <td>{{ page.token_count|number }}</td>
+      <td><span class="badge {{ 'badge-accept' if page.accepted else 'badge-review' if page.rejection_reason else 'badge-reject' }}">
+        {% if page.accepted %}Amharic
+        {% elif page.rejection_reason == 'disallowed_by_robots' %}Blocked by robots policy
+        {% elif page.rejection_reason == 'http_status_not_ok' %}HTTP {{ page.status_code }} from remote site
+        {% elif page.rejection_reason == 'retry_limit_exceeded' %}Remote server retry limit reached
+        {% elif page.rejection_reason %}{{ page.rejection_reason|replace('_', ' ') }}
+        {% else %}skipped{% endif %}
+      </span></td>
+    </tr>{% endfor %}
   </tbody></table></div>{% else %}<div class="empty-state compact"><strong>No crawl pages yet</strong><p>Enter public seed URLs above. The crawler starts only when you submit the Start crawler form.</p></div>{% endif %}
 </section>
 
