@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import csv
 from datetime import datetime, timezone
+import hashlib
 import io
 import json
 import logging
@@ -20,7 +21,7 @@ from typing import Any
 import zipfile
 
 from flask import (
-    Flask, Response, flash, jsonify, redirect, render_template, request,
+    Flask, Response, flash, jsonify, make_response, redirect, render_template, request,
     send_file, session, stream_with_context, url_for,
 )
 
@@ -30,6 +31,10 @@ from .linguistics import Verifier
 from .normalization import Normalizer
 from .pipeline import VerificationPipeline
 from .storage import CandidateStore
+from .telegram import (
+    MAX_UPDATE_BYTES, TelegramAPIError, TelegramCollector, get_webhook_info, register_webhook,
+    verify_webhook_secret,
+)
 
 
 MAX_VERIFY_PER_REQUEST = 500
@@ -69,6 +74,8 @@ def create_app(db_path: str | None = None) -> Flask:
     app.extensions["normalizer"] = normalizer
     crawler = CrawlerController(store, normalizer)
     app.extensions["crawler_controller"] = crawler
+    telegram_collector = TelegramCollector(store, normalizer)
+    app.extensions["telegram_collector"] = telegram_collector
 
     @app.template_filter("number")
     def number_filter(value: Any) -> str:
@@ -271,6 +278,121 @@ def create_app(db_path: str | None = None) -> Flask:
             token = secrets.token_urlsafe(32)
             session["crawler_csrf"] = token
         return str(token)
+
+    @app.route("/telegram", methods=["GET", "POST"])
+    def telegram_page() -> str:
+        csrf_token = crawler_csrf_token()
+        token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+        webhook_secret = os.environ.get("TELEGRAM_WEBHOOK_SECRET", "").strip()
+        admin_key = os.environ.get("TELEGRAM_ADMIN_KEY", "").strip()
+        admin_fingerprint = hashlib.sha256(admin_key.encode("utf-8")).hexdigest() if admin_key else ""
+        saved_fingerprint = str(session.get("telegram_admin_fingerprint", ""))
+        admin_authenticated = bool(
+            admin_fingerprint and saved_fingerprint
+            and secrets.compare_digest(admin_fingerprint, saved_fingerprint)
+        )
+        public_base_url = (
+            os.environ.get("PUBLIC_BASE_URL", "").strip()
+            or os.environ.get("RENDER_EXTERNAL_URL", "").strip()
+        )
+        webhook_url = public_base_url.rstrip("/") + "/telegram/webhook" if public_base_url else ""
+        if request.method == "POST":
+            supplied = request.form.get("csrf_token", "")
+            if not secrets.compare_digest(supplied, csrf_token):
+                flash("Telegram action expired. Reload the page and try again.", "error")
+                return redirect(url_for("telegram_page"))
+            action = request.form.get("action", "")
+            try:
+                if action == "admin_login":
+                    supplied_key = request.form.get("admin_key", "")
+                    if not admin_key:
+                        raise ValueError("Set TELEGRAM_ADMIN_KEY in the service environment first.")
+                    if not secrets.compare_digest(supplied_key, admin_key):
+                        raise ValueError("Telegram page access key was not accepted.")
+                    session["telegram_admin_fingerprint"] = admin_fingerprint
+                    flash("Telegram controls unlocked for this session.", "success")
+                    return redirect(url_for("telegram_page"))
+                if action == "admin_logout":
+                    session.pop("telegram_admin_fingerprint", None)
+                    flash("Telegram controls locked.", "info")
+                    return redirect(url_for("telegram_page"))
+                if not admin_authenticated:
+                    raise ValueError("Unlock the Telegram page before changing its settings.")
+                if action in {"enable", "disable"}:
+                    chat_id = request.form.get("chat_id", "").strip()
+                    changed = store.set_telegram_source_enabled(chat_id, action == "enable")
+                    if not changed:
+                        raise ValueError("That Telegram source is no longer available. Refresh the page.")
+                    flash(
+                        "Source enabled. New Amharic messages will be collected."
+                        if action == "enable" else "Source disabled. New messages will be ignored.",
+                        "success" if action == "enable" else "info",
+                    )
+                elif action == "connect":
+                    if not token or not webhook_secret:
+                        raise ValueError("Add TELEGRAM_BOT_TOKEN and TELEGRAM_WEBHOOK_SECRET to the service environment first.")
+                    if not public_base_url:
+                        raise ValueError("Set PUBLIC_BASE_URL to this app's HTTPS address, or let Render provide RENDER_EXTERNAL_URL.")
+                    registered_url = register_webhook(token, webhook_secret, public_base_url)
+                    flash(f"Telegram webhook connected at {registered_url}.", "success")
+                else:
+                    raise ValueError("Unknown Telegram action.")
+            except (TelegramAPIError, TypeError, ValueError) as exc:
+                flash(str(exc), "error")
+            return redirect(url_for("telegram_page"))
+
+        webhook_info: dict[str, Any] | None = None
+        webhook_error = ""
+        if token and admin_authenticated:
+            try:
+                webhook_info = get_webhook_info(token)
+            except TelegramAPIError as exc:
+                webhook_error = str(exc)
+        sources = store.list_telegram_sources()
+        stats = store.telegram_stats()
+        webhook_matches = bool(webhook_url and webhook_info and webhook_info.get("url") == webhook_url)
+        response = make_response(render_template(
+            "telegram.html",
+            title="Telegram collector",
+            active_page="telegram",
+            csrf_token=csrf_token,
+            configured=bool(token and webhook_secret and public_base_url and admin_authenticated),
+            admin_key_configured=bool(admin_key),
+            admin_authenticated=admin_authenticated,
+            token_configured=bool(token),
+            secret_configured=bool(webhook_secret),
+            public_base_configured=bool(public_base_url),
+            webhook_url=webhook_url,
+            webhook_info=webhook_info,
+            webhook_error=webhook_error,
+            webhook_matches=webhook_matches,
+            sources=sources if admin_authenticated else [],
+            stats=stats,
+            unique_words=store.lexicon_size(),
+        ))
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.post("/telegram/webhook")
+    def telegram_webhook() -> Any:
+        token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+        expected_secret = os.environ.get("TELEGRAM_WEBHOOK_SECRET", "").strip()
+        supplied_secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+        if not token or not expected_secret:
+            return jsonify({"error": "Telegram webhook is not configured."}), 503
+        if not verify_webhook_secret(expected_secret, supplied_secret):
+            return jsonify({"error": "Unauthorized webhook."}), 403
+        if request.content_length is not None and request.content_length > MAX_UPDATE_BYTES:
+            return jsonify({"error": "Update is too large."}), 413
+        update = request.get_json(silent=True)
+        if not isinstance(update, dict):
+            return jsonify({"error": "Expected a JSON Telegram update."}), 400
+        try:
+            result = telegram_collector.handle_update(update)
+        except Exception:
+            app.logger.exception("Telegram update could not be stored")
+            return jsonify({"error": "Telegram update could not be stored."}), 503
+        return jsonify({"ok": True, "result": result})
 
     @app.route("/crawler", methods=["GET", "POST"])
     def crawler_page() -> str:

@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-heading">
+  <div><div class="eyebrow">TELEGRAM · BOT API COLLECTION</div><h1>Telegram collector</h1><p class="page-subtitle">Collect Amharic text from Telegram channels and groups where your bot has been added.</p></div>
+  <span class="step-tag">{{ 'WEBHOOK READY' if webhook_matches else 'SETUP REQUIRED' if not configured else 'NOT CONNECTED' }}</span>
+</div>
+
+<section class="result-metrics crawl-metrics telegram-metrics">
+  <div><span class="result-stat">{{ 'Ready' if webhook_matches else 'Needs setup' if admin_authenticated else 'Locked' }}</span><small>webhook status</small></div>
+  {% if admin_authenticated %}
+  <div><span class="result-stat">{{ stats.enabled_sources|number }}</span><small>enabled sources</small></div>
+  <div><span class="result-stat">{{ stats.messages|number }}</span><small>messages collected</small></div>
+  <div><span class="result-stat">{{ stats.tokens|number }}</span><small>Ethiopic token occurrences</small></div>
+  <div><span class="result-stat">{{ unique_words|number }}</span><small>unique lexicon forms</small></div>
+  {% endif %}
+</section>
+
+{% if not admin_authenticated %}
+<section class="panel form-panel telegram-lock-panel">
+  <div class="panel-heading"><div><h2>Private Telegram controls</h2><p>Enter the page access key configured in the service environment. It is never stored in the database.</p></div><span class="step-tag">{{ 'ACCESS KEY REQUIRED' if admin_key_configured else 'SETUP REQUIRED' }}</span></div>
+  {% if not admin_key_configured %}
+  <div class="info-strip"><span class="info-mark">i</span><div><strong>Protect this page first</strong><p>Set TELEGRAM_ADMIN_KEY to a long random value in Render's environment and restart the service. Add your bot token and webhook secret in the same private settings.</p></div></div>
+  {% else %}
+  <form method="post" class="stack-form telegram-login-form"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="action" value="admin_login"><label>Page access key<input type="password" name="admin_key" autocomplete="current-password" required></label><button class="button button-primary" type="submit">Unlock Telegram controls →</button></form>
+  {% endif %}
+</section>
+{% else %}
+<div class="crawler-layout telegram-layout">
+  <section class="panel form-panel">
+    <div class="panel-heading"><div><h2>Connect the Telegram bot</h2><p>Credentials stay in the service environment; this page never asks for or displays the bot token.</p></div><span class="step-tag">01 / CONNECT</span></div>
+    <div class="telegram-steps">
+      <div><span>1</span><p>Create a bot with <strong>@BotFather</strong> and copy its token.</p></div>
+      <div><span>2</span><p>Add <code>TELEGRAM_BOT_TOKEN</code>, a random <code>TELEGRAM_WEBHOOK_SECRET</code>, and a separate <code>TELEGRAM_ADMIN_KEY</code> to the Render service environment. Keep all three private.</p></div>
+      <div><span>3</span><p>For local use, also set <code>PUBLIC_BASE_URL</code> to an HTTPS tunnel. Render can use its <code>RENDER_EXTERNAL_URL</code>.</p></div>
+      <div><span>4</span><p>Add the bot as an admin to channels. For groups, make it an admin or disable its privacy mode in @BotFather so it can receive ordinary messages.</p></div>
+    </div>
+    <div class="telegram-connection">
+      <div><small>Bot token</small><strong>{{ 'Configured in environment' if token_configured else 'Missing' }}</strong></div>
+      <div><small>Webhook secret</small><strong>{{ 'Configured in environment' if secret_configured else 'Missing' }}</strong></div>
+      <div><small>Public HTTPS address</small><strong>{{ 'Configured' if public_base_configured else 'Missing' }}</strong></div>
+    </div>
+    {% if webhook_error %}<div class="flash error telegram-alert"><span>!</span>{{ webhook_error }}</div>{% endif %}
+    <form method="post" class="telegram-connect-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="action" value="connect">
+      <button class="button button-primary" type="submit" {% if not configured %}disabled title="Configure the required environment variables first"{% endif %}>Connect / refresh webhook →</button>
+      {% if webhook_info and webhook_info.get('last_error_message') %}<small class="telegram-warning">Telegram reports: {{ webhook_info.last_error_message }}</small>{% endif %}
+      {% if webhook_matches %}<small class="telegram-ok">Telegram is sending updates to this app.</small>{% elif webhook_info and webhook_info.get('url') %}<small class="telegram-warning">A different webhook URL is currently registered. Connect / refresh to replace it.</small>{% endif %}
+    </form>
+  </section>
+  <aside class="side-column">
+    <section class="tip-card telegram-tip"><span class="tip-icon">i</span><div><strong>What gets collected</strong><p>Only new messages after the source is enabled. The collector keeps cleaned Ethiopic text, source and message IDs, timestamps, and hashes. It ignores direct messages and non-Ethiopic-only text. The Bot API does not backfill old chat history.</p></div></section>
+    <section class="tip-card telegram-tip"><span class="tip-icon">i</span><div><strong>Source permission</strong><p>Add only channels or groups you control or have permission to process. Avoid collecting personal identifiers; the collector does not store message authors or phone numbers.</p></div></section>
+  </aside>
+</div>
+
+<section class="panel table-panel">
+  <div class="panel-heading"><div><h2>Discovered chats</h2><p>Telegram adds a source after the bot is added. Enable it to collect future posts; disabled sources are ignored.</p></div><span class="count-chip">{{ sources|length }} sources</span></div>
+  {% if sources %}
+  <div class="table-wrap"><table><thead><tr><th>Channel / group</th><th>Type</th><th>Messages</th><th>Tokens</th><th>Collection</th></tr></thead><tbody>
+  {% for source in sources %}<tr>
+    <td class="telegram-source"><strong>{{ source.title }}</strong>{% if source.username %}<small>@{{ source.username }}</small>{% endif %}<small>Chat ID {{ source.chat_id }}</small></td>
+    <td>{{ source.chat_type|title }}</td><td>{{ source.message_count|number }}</td><td>{{ source.token_count|number }}</td>
+    <td><form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="chat_id" value="{{ source.chat_id }}"><input type="hidden" name="action" value="{{ 'disable' if source.enabled else 'enable' }}"><button class="button {{ 'button-danger' if source.enabled else 'button-primary' }}" type="submit">{{ 'Disable' if source.enabled else 'Enable' }}</button></form></td>
+  </tr>{% endfor %}</tbody></table></div>
+  {% else %}<div class="empty-state compact"><strong>No Telegram sources discovered</strong><p>Connect the bot, add it to a channel or group, then refresh this page.</p></div>{% endif %}
+</section>
+
+<div class="info-strip telegram-info"><span class="info-mark">i</span><div><strong>Deduplicated and sent to the existing Amharic pipeline</strong><p>Telegram message IDs and content hashes make webhook retries idempotent. Ethiopic words are normalized and merged into the same unique lexicon as the crawler. <a href="{{ url_for('learning') }}">Rebuild the learned model</a> to include new Telegram corpus evidence.</p></div></div>
+<form method="post" class="telegram-lock-form"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="action" value="admin_logout"><button class="button button-quiet" type="submit">Lock page</button></form>
+{% endif %}
+{% endblock %}

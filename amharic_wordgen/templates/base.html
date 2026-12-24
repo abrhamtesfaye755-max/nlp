@@ -17,6 +17,7 @@
       <nav class="main-nav" aria-label="Main navigation">
         <a class="{{ 'active' if active_page == 'dashboard' else '' }}" href="{{ url_for('dashboard') }}"><span class="nav-icon">⌂</span>Overview</a>
         <a class="{{ 'active' if active_page == 'crawler' else '' }}" href="{{ url_for('crawler_page') }}"><span class="nav-icon">◎</span>Web crawler</a>
+        <a class="{{ 'active' if active_page == 'telegram' else '' }}" href="{{ url_for('telegram_page') }}"><span class="nav-icon">➤</span>Telegram</a>
         <a class="{{ 'active' if active_page == 'lexicon' else '' }}" href="{{ url_for('lexicon') }}"><span class="nav-icon">≡</span>Unique words</a>
         <a class="{{ 'active' if active_page == 'learning' else '' }}" href="{{ url_for('learning') }}"><span class="nav-icon">◉</span>Learned model</a>
         <a class="{{ 'active' if active_page == 'score' else '' }}" href="{{ url_for('score_text') }}"><span class="nav-icon">∑</span>Score text</a>

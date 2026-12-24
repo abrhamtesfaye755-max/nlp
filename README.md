@@ -184,7 +184,7 @@ python -m pip install -e ".[web]"
 python run_local.py
 ~~~
 
-Open http://127.0.0.1:5050. The UI has Overview, Web crawler, Unique words, Learned model, Score text, Verify, and Activity pages. The crawler extracts Amharic text from accepted public pages and automatically rebuilds persistent character and word trigram models plus conservative boundary morphology hypotheses when a run completes. The character model is reloaded by candidate verification; Score text uses the saved word model to rank sentence sequences. The Unique words page exports a deduplicated TXT list or a CSV with frequency and document support. The Verify page stores accepted forms and keeps borderline decisions in the activity audit. The SQLite database stays under the local data directory; the server binds to 127.0.0.1 by default. Use --db to choose another database path.
+Open http://127.0.0.1:5050. The UI has Overview, Web crawler, Telegram, Unique words, Learned model, Score text, Verify, and Activity pages. The crawler and the opt-in Telegram collector extract Amharic evidence and update the same lexicon. The learned page automatically rebuilds persistent character and word trigram models plus conservative boundary morphology hypotheses when a crawl completes. The SQLite database stays under the local data directory; the server binds to 127.0.0.1 by default. Use --db to choose another database path.
 
 ## Local public-web crawler
 
@@ -208,6 +208,17 @@ For a Render Python web service connected to the Neon project:
 2. Set the start command to `gunicorn --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 120 "amharic_wordgen.web:create_app()"`.
 3. Add `DATABASE_URL` using the Neon connection string and add a generated `SECRET_KEY` in Render's environment settings. Keep both values out of Git and logs.
 4. Use the Neon `DATABASE_URL` from the Oregon project to keep the service and database in the same region. The new Neon database starts empty; local SQLite data is not uploaded.
+
+### Telegram collector
+
+The **Telegram** page uses the Telegram Bot API webhook. It does not scrape Telegram web pages or WhatsApp. Create a bot with @BotFather, configure these values as private Render environment variables, and restart the service:
+
+* `TELEGRAM_BOT_TOKEN`: token returned by @BotFather.
+* `TELEGRAM_WEBHOOK_SECRET`: random 1–256 character value containing letters, digits, `_`, or `-`.
+* `TELEGRAM_ADMIN_KEY`: a separate high-entropy key used to unlock the page's source controls.
+* `PUBLIC_BASE_URL`: optional on Render when `RENDER_EXTERNAL_URL` is available; for local use, set it to an HTTPS tunnel origin.
+
+Open `/telegram`, enter `TELEGRAM_ADMIN_KEY`, then use **Connect / refresh webhook**. Add the bot as an administrator to channels. In groups, make it an administrator or disable group privacy for the bot in @BotFather. The Bot API provides new updates only; it does not backfill old channel or group history. Telegram reports discovered chats to the page, where each source must be enabled before new posts are ingested. Private direct messages are ignored. The collector stores cleaned Ethiopic message text and minimal source/message provenance, uses the existing transactional document/lexicon store, and deduplicates webhook retries by chat, message, and content hash.
 
 `/health` reports only the database type, never the connection string. A single Gunicorn worker is intentional because the crawler controller is process-local; PostgreSQL persists data across restarts, but multiple workers would each own a separate crawler controller.
 

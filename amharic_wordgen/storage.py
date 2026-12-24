@@ -174,6 +174,28 @@ CREATE TABLE IF NOT EXISTS filter_decisions (
     created_at_utc TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_filter_decisions_key ON filter_decisions(canonical_key);
+CREATE TABLE IF NOT EXISTS telegram_sources (
+    chat_id TEXT PRIMARY KEY,
+    chat_type TEXT NOT NULL,
+    username TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0, 1)),
+    discovered_at_utc TEXT NOT NULL,
+    updated_at_utc TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS telegram_messages (
+    event_key TEXT PRIMARY KEY,
+    update_id TEXT NOT NULL DEFAULT '',
+    chat_id TEXT NOT NULL REFERENCES telegram_sources(chat_id),
+    message_id TEXT NOT NULL,
+    content_sha256 TEXT NOT NULL,
+    posted_at_utc TEXT NOT NULL,
+    ingested_at_utc TEXT NOT NULL,
+    token_count INTEGER NOT NULL CHECK(token_count >= 0),
+    UNIQUE(chat_id, message_id, content_sha256)
+);
+CREATE INDEX IF NOT EXISTS idx_telegram_messages_chat
+    ON telegram_messages(chat_id, ingested_at_utc);
 
 """
 
@@ -429,6 +451,99 @@ class CandidateStore:
                     (document_id, canonical_key, surface, frequency),
                 )
             return True
+
+    def discover_telegram_source(
+        self, chat_id: str, username: str, title: str, chat_type: str
+    ) -> dict[str, Any]:
+        """Remember an authorized bot chat without enabling collection by default."""
+        now = utc_now()
+        with self.transaction() as conn:
+            conn.execute(
+                """INSERT INTO telegram_sources
+                   (chat_id, chat_type, username, title, enabled, discovered_at_utc, updated_at_utc)
+                   VALUES (?, ?, ?, ?, 0, ?, ?)
+                   ON CONFLICT(chat_id) DO UPDATE SET
+                     chat_type=excluded.chat_type,
+                     username=CASE WHEN excluded.username <> '' THEN excluded.username ELSE telegram_sources.username END,
+                     title=CASE WHEN excluded.title <> '' THEN excluded.title ELSE telegram_sources.title END,
+                     updated_at_utc=excluded.updated_at_utc""",
+                (str(chat_id), str(chat_type), str(username)[:256], str(title)[:300], now, now),
+            )
+            row = conn.execute(
+                "SELECT chat_id, chat_type, username, title, enabled FROM telegram_sources WHERE chat_id=?",
+                (str(chat_id),),
+            ).fetchone()
+        result = dict(row)
+        result["enabled"] = bool(result["enabled"])
+        return result
+
+    def set_telegram_source_enabled(self, chat_id: str, enabled: bool) -> bool:
+        with self.transaction() as conn:
+            cur = conn.execute(
+                "UPDATE telegram_sources SET enabled=?, updated_at_utc=? WHERE chat_id=?",
+                (1 if enabled else 0, utc_now(), str(chat_id)),
+            )
+            return cur.rowcount > 0
+
+    def list_telegram_sources(self, limit: int = 200) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                """SELECT s.chat_id, s.chat_type, s.username, s.title, s.enabled,
+                          s.updated_at_utc,
+                          s.discovered_at_utc, COUNT(m.event_key) AS message_count,
+                          COALESCE(SUM(m.token_count), 0) AS token_count,
+                          MAX(m.ingested_at_utc) AS last_message_at_utc
+                   FROM telegram_sources s
+                   LEFT JOIN telegram_messages m ON m.chat_id=s.chat_id
+                   GROUP BY s.chat_id, s.chat_type, s.username, s.title,
+                            s.enabled, s.discovered_at_utc, s.updated_at_utc
+                   ORDER BY s.updated_at_utc DESC LIMIT ?""",
+                (max(1, min(int(limit), 500)),),
+            ).fetchall()
+            result = [dict(row) for row in rows]
+        for row in result:
+            row["enabled"] = bool(row["enabled"])
+        return result
+
+    def telegram_message_seen(self, event_key: str) -> bool:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT 1 FROM telegram_messages WHERE event_key=?", (event_key,)
+            ).fetchone()
+        return row is not None
+
+    def record_telegram_message(
+        self, *, event_key: str, update_id: str, chat_id: str, message_id: str,
+        content_sha256: str, posted_at_utc: str, token_count: int,
+    ) -> bool:
+        with self.transaction() as conn:
+            cur = conn.execute(
+                """INSERT INTO telegram_messages
+                   (event_key, update_id, chat_id, message_id, content_sha256,
+                    posted_at_utc, ingested_at_utc, token_count)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(event_key) DO NOTHING""",
+                (event_key, update_id, str(chat_id), str(message_id), content_sha256,
+                 posted_at_utc, utc_now(), int(token_count)),
+            )
+            return cur.rowcount > 0
+
+    def telegram_stats(self) -> dict[str, int]:
+        with self._lock:
+            row = self._conn.execute(
+                """SELECT COUNT(*) AS messages, COALESCE(SUM(token_count), 0) AS tokens,
+                          COUNT(DISTINCT chat_id) AS sources
+                   FROM telegram_messages"""
+            ).fetchone()
+            enabled = self._conn.execute(
+                "SELECT COUNT(*) FROM telegram_sources WHERE enabled=1"
+            ).fetchone()
+        return {
+            "messages": int(row["messages"]),
+            "tokens": int(row["tokens"]),
+            "sources": int(row["sources"]),
+            "enabled_sources": int(enabled[0]),
+        }
 
     def lexicon_keys(self) -> set[str]:
         with self._lock:
