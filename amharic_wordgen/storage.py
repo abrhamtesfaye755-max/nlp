@@ -998,6 +998,7 @@ class CandidateStore:
             queries = {
                 "documents": "SELECT count(*) FROM documents",
                 "lexicon_words": "SELECT count(*) FROM lexicon_entries",
+                "token_occurrences": "SELECT coalesce(sum(frequency), 0) FROM lexicon_entries",
                 "verified_words": "SELECT count(*) FROM verified_words",
                 "decisions": "SELECT count(*) FROM filter_decisions",
                 "crawl_pages": "SELECT count(*) FROM pages",

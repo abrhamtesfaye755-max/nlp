@@ -184,7 +184,7 @@ python -m pip install -e ".[web]"
 python run_local.py
 ~~~
 
-Open http://127.0.0.1:5050. The UI has Overview, Web crawler, Telegram, Unique words, Learned model, Score text, Verify, and Activity pages. The crawler and the opt-in Telegram collector extract Amharic evidence and update the same lexicon. The learned page automatically rebuilds persistent character and word trigram models plus conservative boundary morphology hypotheses when a crawl completes. The SQLite database stays under the local data directory; the server binds to 127.0.0.1 by default. Use --db to choose another database path.
+Open http://127.0.0.1:5050. The UI has Overview, Web crawler, Telegram, From PDF, Unique words, Learned model, Score text, Verify, and Activity pages. The crawler, Telegram collector, and PDF importer extract Amharic evidence and update the same lexicon. The learned page rebuilds persistent character and word trigram models plus conservative boundary morphology hypotheses from the saved corpus. The SQLite database stays under the local data directory; the server binds to 127.0.0.1 by default. Use --db to choose another database path.
 
 ## Local public-web crawler
 
@@ -219,6 +219,10 @@ The **Telegram** page uses the Telegram Bot API webhook. It does not scrape Tele
 * `PUBLIC_BASE_URL`: optional on Render when `RENDER_EXTERNAL_URL` is available; for local use, set it to an HTTPS tunnel origin.
 
 Open `/telegram`, enter `TELEGRAM_ADMIN_KEY`, then use **Connect / refresh webhook**. Add the bot as an administrator to channels. In groups, make it an administrator or disable group privacy for the bot in @BotFather. The Bot API provides new updates only; it does not backfill old channel or group history. Telegram reports discovered chats to the page, where each source must be enabled before new posts are ingested. Private direct messages are ignored. The collector stores cleaned Ethiopic message text and minimal source/message provenance, uses the existing transactional document/lexicon store, and deduplicates webhook retries by chat, message, and content hash.
+
+### PDF import
+
+Open `/pdf` to upload a text-based PDF. The importer accepts up to 25 MB and 500 pages, extracts selectable PDF text using `pypdf`, removes non-Ethiopic text, tokenizes Ethiopic words, and writes the cleaned text and word counts through the same transactional document/lexicon store. The PDF binary is not persisted. A SHA-256-derived source key makes re-uploading the same file idempotent. Scanned/image-only PDFs need OCR and are reported as unsupported rather than being ingested as empty documents.
 
 `/health` reports only the database type, never the connection string. A single Gunicorn worker is intentional because the crawler controller is process-local; PostgreSQL persists data across restarts, but multiple workers would each own a separate crawler controller.
 

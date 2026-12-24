@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-heading">
+  <div><div class="eyebrow">PDF · ETHIOPIC TEXT EXTRACTION</div><h1>From PDF</h1><p class="page-subtitle">Extract Amharic words from a PDF, remove non-Ethiopic text, and add deduplicated word evidence to the lexicon.</p></div>
+  <span class="step-tag">{{ stats.lexicon_words|number }} UNIQUE WORDS</span>
+</div>
+
+<div class="pdf-layout">
+  <section class="panel form-panel">
+    <div class="panel-heading"><div><h2>Import a PDF</h2><p>The PDF file is processed in memory; its extracted Ethiopic text is saved as corpus evidence.</p></div><span class="step-tag">01 / SELECT FILE</span></div>
+    <form method="post" enctype="multipart/form-data" class="stack-form pdf-upload-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label>PDF document
+        <input type="file" name="pdf_file" accept="application/pdf,.pdf" required>
+        <small>Maximum 25 MB and 500 pages. Password-protected PDFs are not supported.</small>
+      </label>
+      <button class="button button-primary full-button" type="submit">Extract and add Amharic words →</button>
+    </form>
+  </section>
+  <aside class="side-column">
+    <section class="tip-card pdf-tip"><span class="tip-icon">i</span><div><strong>What the importer does</strong><p>It extracts selectable PDF text, removes English and other non-Ethiopic text, tokenizes Ethiopic letters, and merges repeated spellings into one lexicon entry. Word frequency and document provenance are retained.</p></div></section>
+    <section class="tip-card pdf-tip"><span class="tip-icon">i</span><div><strong>Duplicate handling</strong><p>Uploading the same file again is idempotent. Repeated words inside a PDF keep one unique word key and update its occurrence count only on the first import.</p></div></section>
+  </aside>
+</div>
+
+<section class="panel table-panel pdf-summary">
+  <div class="panel-heading"><div><h2>Current word database</h2><p>PDF words use the same unique lexicon as the crawler and Telegram collector.</p></div></div>
+  <div class="result-metrics">
+    <div><span class="result-stat accept-stat">{{ stats.lexicon_words|number }}</span><small>unique Ethiopic words</small></div>
+    <div><span class="result-stat">{{ stats.token_occurrences|number }}</span><small>token occurrences</small></div>
+    <div><span class="result-stat">{{ stats.documents|number }}</span><small>corpus documents</small></div>
+  </div>
+  <div class="actions"><a class="text-link" href="{{ url_for('lexicon') }}">Open unique words →</a><a class="text-link" href="{{ url_for('learning') }}">Rebuild the learned model →</a></div>
+</section>
+
+<div class="info-strip"><span class="info-mark">i</span><div><strong>Scanned PDFs need OCR</strong><p>This page reads selectable text embedded in a PDF. A scanned or image-only PDF has no text layer and is reported clearly instead of adding empty or guessed words.</p></div></div>
+{% endblock %}

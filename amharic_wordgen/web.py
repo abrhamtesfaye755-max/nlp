@@ -24,11 +24,14 @@ from flask import (
     Flask, Response, flash, jsonify, make_response, redirect, render_template, request,
     send_file, session, stream_with_context, url_for,
 )
+from werkzeug.exceptions import RequestEntityTooLarge
+from werkzeug.utils import secure_filename
 
 from .crawler import CrawlConfig, CrawlerController
 from .learning import CorpusLearner, load_character_lm, load_word_lm
 from .linguistics import Verifier
 from .normalization import Normalizer
+from .pdf_ingest import MAX_PDF_BYTES, PDFImportError, import_pdf_bytes
 from .pipeline import VerificationPipeline
 from .storage import CandidateStore
 from .telegram import (
@@ -38,6 +41,7 @@ from .telegram import (
 
 
 MAX_VERIFY_PER_REQUEST = 500
+MAX_UPLOAD_REQUEST_BYTES = MAX_PDF_BYTES + (1024 * 1024)
 
 
 def create_app(db_path: str | None = None) -> Flask:
@@ -49,6 +53,7 @@ def create_app(db_path: str | None = None) -> Flask:
     )
     app = Flask(__name__)
     app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
+    app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_REQUEST_BYTES
     app.config["DB_PATH"] = absolute_db_path
     app.config["DB_LABEL"] = "PostgreSQL" if uses_postgres else Path(absolute_db_path).name
     data_directory = (
@@ -90,6 +95,13 @@ def create_app(db_path: str | None = None) -> Flask:
             "db_label": app.config["DB_LABEL"],
             "local_url": f"http://127.0.0.1:5050",
         }
+
+    @app.errorhandler(RequestEntityTooLarge)
+    def upload_too_large(_exc: RequestEntityTooLarge) -> tuple[str, int]:
+        return render_template(
+            "error.html", title="PDF is too large", active_page="pdf",
+            message="Upload a PDF smaller than 25 MB.",
+        ), 413
 
     @app.get("/")
     def dashboard() -> str:
@@ -193,6 +205,54 @@ def create_app(db_path: str | None = None) -> Flask:
             total=total,
             start=start,
             limit=limit,
+        )
+
+    @app.route("/pdf", methods=["GET", "POST"])
+    def pdf_import_page() -> Any:
+        if request.method == "POST":
+            supplied = request.form.get("csrf_token", "")
+            expected = crawler_csrf_token()
+            if not secrets.compare_digest(supplied, expected):
+                flash("PDF import form expired. Reload the page and try again.", "error")
+                return redirect(url_for("pdf_import_page"))
+            uploaded = request.files.get("pdf_file")
+            if uploaded is None or not uploaded.filename:
+                flash("Choose a PDF file before importing.", "error")
+                return redirect(url_for("pdf_import_page"))
+            filename = secure_filename(uploaded.filename) or "uploaded.pdf"
+            try:
+                pdf_bytes = uploaded.stream.read(MAX_PDF_BYTES + 1)
+                result = import_pdf_bytes(filename, pdf_bytes, store, normalizer)
+            except PDFImportError as exc:
+                flash(str(exc), "error")
+            except Exception:
+                app.logger.exception("PDF import failed")
+                flash("The PDF could not be imported because storage failed. Try again.", "error")
+            else:
+                if result.already_imported:
+                    flash(
+                        f"{result.filename} was already imported. No words were counted twice.",
+                        "info",
+                    )
+                else:
+                    message = (
+                        f"Imported {result.filename}: {result.pages_with_text:,} pages with text, "
+                        f"{result.token_occurrences:,} Amharic token occurrences, "
+                        f"{result.unique_words:,} unique forms, and "
+                        f"{result.newly_added_words:,} new words added to the lexicon."
+                    )
+                    if result.duplicate_occurrences:
+                        message += f" {result.duplicate_occurrences:,} repeated occurrences were merged."
+                    if result.pages_failed:
+                        message += f" {result.pages_failed:,} pages could not be extracted."
+                    flash(message, "success")
+            return redirect(url_for("pdf_import_page"))
+        return render_template(
+            "pdf.html",
+            title="From PDF",
+            active_page="pdf",
+            csrf_token=crawler_csrf_token(),
+            stats=store.dashboard_stats(),
         )
 
     @app.get("/lexicon/download")
