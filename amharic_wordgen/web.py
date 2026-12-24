@@ -243,8 +243,10 @@ def create_app(db_path: str | None = None) -> Flask:
                     )
                     if result.duplicate_occurrences:
                         message += f" {result.duplicate_occurrences:,} repeated occurrences were merged."
+                    if result.ocr_pages:
+                        message += f" Amharic OCR was used on {result.ocr_pages:,} pages."
                     if result.pages_failed:
-                        message += f" {result.pages_failed:,} pages could not be extracted."
+                        message += f" {result.pages_failed:,} pages could not be read."
                     flash(message, "success")
             return redirect(url_for("pdf_import_page"))
         return render_template(

@@ -48,7 +48,7 @@ Use a transactional outbox if corpus or decision events must be exported to JSON
 * Respect `robots.txt`, rate limits, page/domain caps, and the public-address check before fetching any seed or discovered URL.
 * Decode HTTP responses using their declared charset with a UTF-8 fallback. Preserve each response checksum and source URL; keep an Ethiopic-only cleaned view for accepted pages.
 * Reject unsupported media types, low Ethiopic ratios, CAPTCHA/soft-404 responses, and overlong or one-letter tokens into page rejection or quarantine records.
-* The crawler does not download local files or document formats. PDF, DOCX, image OCR, and local file connectors are out of scope after removing manual ingestion.
+* The crawler does not download local files or document formats. PDF upload is handled separately on the From PDF page; DOCX and general local-file connectors are not part of the crawler.
 
 Useful libraries: standard-library sqlite3, hashlib, json, csv, unicodedata, itertools; rapidfuzz for shortlist ranking; pyarrow for Parquet; lmdb or RocksDB bindings for larger KV indexes; pyroaring for dense integer membership sets; transformers/PyTorch for neural rescoring.
 
@@ -202,12 +202,11 @@ Vocabulary download routes are `/crawler/export/txt`, `/crawler/export/csv`, `/c
 
 The app uses SQLite for local runs. When `DATABASE_URL` is a `postgres://` or `postgresql://` connection string, it initializes and uses Neon PostgreSQL. Schema creation is idempotent; startup does not delete rows or copy data from the local SQLite file. The local `data/` directory, SQLite databases, logs, and uploaded artifacts are excluded from Git.
 
-For a Render Python web service connected to the Neon project:
+For the Render web service connected to Neon, use the repository Dockerfile. It installs Tesseract and the Amharic trained model for scanned and legacy-encoded PDFs:
 
-1. Set the build command to `pip install ".[web,postgres]"`.
-2. Set the start command to `gunicorn --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 120 "amharic_wordgen.web:create_app()"`.
-3. Add `DATABASE_URL` using the Neon connection string and add a generated `SECRET_KEY` in Render's environment settings. Keep both values out of Git and logs.
-4. Use the Neon `DATABASE_URL` from the Oregon project to keep the service and database in the same region. The new Neon database starts empty; local SQLite data is not uploaded.
+1. Select the Docker runtime and use the repository-root `Dockerfile`.
+2. Keep the existing `DATABASE_URL`, `SECRET_KEY`, Telegram variables, and health check path `/health` in Render.
+3. Use the Neon `DATABASE_URL` from the Oregon project to keep the service and database in the same region. SQLite remains the local default.
 
 ### Telegram collector
 
@@ -222,7 +221,7 @@ Open `/telegram`, enter `TELEGRAM_ADMIN_KEY`, then use **Connect / refresh webho
 
 ### PDF import
 
-Open `/pdf` to upload a text-based PDF. The importer accepts up to 25 MB and 500 pages, extracts selectable PDF text using `pypdf`, removes non-Ethiopic text, tokenizes Ethiopic words, and writes the cleaned text and word counts through the same transactional document/lexicon store. The PDF binary is not persisted. A SHA-256-derived source key makes re-uploading the same file idempotent. Scanned/image-only PDFs need OCR and are reported as unsupported rather than being ingested as empty documents.
+Open `/pdf` to upload a PDF up to 25 MB and 1,000 pages. The importer extracts text with `pypdf`; when the extracted layer has no valid Ethiopic tokens, it renders pages in memory and runs Tesseract's Amharic model. It filters non-Ethiopic text, tokenizes Fidel words, and writes cleaned text and word counts through the transactional document/lexicon store. The PDF binary is not persisted. A SHA-256-derived source key makes re-uploading the same file idempotent. Local OCR requires Tesseract with the `amh` language model on `PATH`; the Render Docker image includes both.
 
 `/health` reports only the database type, never the connection string. A single Gunicorn worker is intentional because the crawler controller is process-local; PostgreSQL persists data across restarts, but multiple workers would each own a separate crawler controller.
 
