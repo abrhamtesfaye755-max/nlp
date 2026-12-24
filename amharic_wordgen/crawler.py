@@ -722,6 +722,7 @@ class CrawlerController:
         self._thread: threading.Thread | None = None
         self._run_id: str | None = None
         self._config: CrawlConfig | None = None
+        self._finalizing_run_id: str | None = None
         self.store.recover_crawl_run()
 
     def _prepare_items(self, urls: Sequence[str], depth: int = 0) -> list[dict[str, Any]]:
@@ -749,7 +750,11 @@ class CrawlerController:
             raise ValueError("Seed URLs exceed the configured domain cap.")
         with self._lock:
             if self._thread and self._thread.is_alive():
-                raise RuntimeError("A crawl worker is already active.")
+                if self._finalizing_run_id == self._run_id:
+                    raise RuntimeError(
+                        "The crawl is finishing its final model update. Wait for it to finish before starting another crawl."
+                    )
+                raise RuntimeError("A crawl worker is active. Wait for it to finish before starting another crawl.")
             run_id = str(uuid.uuid4())
             self.store.create_crawl_run(run_id, asdict(config))
             inserted, capped = self.store.add_crawl_frontier(items, config.max_domains, run_id)
@@ -792,15 +797,16 @@ class CrawlerController:
         try:
             engine = CrawlerEngine(self.store, self.normalizer, config, run_id, self._stop, self._pause)
             asyncio.run(engine.run())
+            with self._lock:
+                self._finalizing_run_id = run_id
+            queued = self.store.crawl_run_queued(run_id)
+            processed = self.store.crawl_run_processed(run_id)
             if self._stop.is_set():
                 state = "stopped"
+            elif queued == 0 or processed >= config.max_pages:
+                state = "complete"
             elif self._pause.is_set():
                 state = "paused"
-            elif (
-                self.store.crawl_run_queued(run_id) == 0
-                or self.store.crawl_run_processed(run_id) >= config.max_pages
-            ):
-                state = "complete"
             else:
                 state = "stopped"
             self.store.update_crawl_run(run_id, state)
@@ -818,11 +824,19 @@ class CrawlerController:
         except Exception as exc:
             logger.exception("crawl failed run_id=%s error_type=%s", run_id, type(exc).__name__)
             self.store.update_crawl_run(run_id, "error", f"{type(exc).__name__}: {exc}")
+        finally:
+            with self._lock:
+                if self._finalizing_run_id == run_id:
+                    self._finalizing_run_id = None
 
     def pause(self) -> bool:
         with self._lock:
             latest = self.store.latest_crawl_run()
-            if latest is None or latest["state"] != "running":
+            if (
+                latest is None
+                or latest["state"] != "running"
+                or self._finalizing_run_id == str(latest["run_id"])
+            ):
                 return False
             self._pause.set()
             self.store.update_crawl_run(str(latest["run_id"]), "paused")
@@ -834,7 +848,10 @@ class CrawlerController:
             if latest is None:
                 return False
             if self._thread and self._thread.is_alive():
-                if latest["state"] != "paused":
+                if (
+                    latest["state"] != "paused"
+                    or self._finalizing_run_id == str(latest["run_id"])
+                ):
                     return False
                 self._pause.clear()
                 self.store.update_crawl_run(str(latest["run_id"]), "running")
@@ -858,7 +875,11 @@ class CrawlerController:
     def stop(self) -> bool:
         with self._lock:
             latest = self.store.latest_crawl_run()
-            if latest is None or latest["state"] not in {"running", "paused"}:
+            if (
+                latest is None
+                or latest["state"] not in {"running", "paused"}
+                or self._finalizing_run_id == str(latest["run_id"])
+            ):
                 return False
             self._stop.set()
             self._pause.clear()
@@ -866,9 +887,37 @@ class CrawlerController:
             return True
 
     def status(self) -> dict[str, Any]:
-        latest = self.store.latest_crawl_run()
-        metrics = self.store.crawl_stats(str(latest["run_id"]) if latest else None)
+        with self._lock:
+            latest = self.store.latest_crawl_run()
+            worker_active = bool(self._thread and self._thread.is_alive())
+            finalizing = bool(
+                worker_active and latest
+                and self._finalizing_run_id == str(latest["run_id"])
+            )
+            metrics = self.store.crawl_stats(str(latest["run_id"]) if latest else None)
+            state = str(latest["state"]) if latest else None
+            queued = int(metrics["queued"])
+            processed = int(latest.get("processed_pages", 0)) if latest else 0
+            max_pages = (
+                int(CrawlConfig.from_mapping(latest["config"]).max_pages)
+                if latest else 0
+            )
+            resumable_work = bool(queued and processed < max_pages)
+            controls = {
+                "start": not worker_active and state not in {"running", "stopping"},
+                "pause": worker_active and state == "running" and not finalizing,
+                "resume": (
+                    worker_active and state == "paused" and not finalizing
+                ) or (
+                    not worker_active and resumable_work
+                    and state in {"paused", "stopped", "error"}
+                ),
+                "stop": worker_active and state in {"running", "paused"} and not finalizing,
+            }
         status: dict[str, Any] = {"run": latest, "metrics": metrics}
+        status["worker_active"] = worker_active
+        status["finalizing"] = finalizing
+        status["controls"] = controls
         if latest:
             try:
                 start = datetime.fromisoformat(str(latest["started_at_utc"]))

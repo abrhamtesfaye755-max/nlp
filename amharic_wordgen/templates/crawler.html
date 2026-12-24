@@ -2,7 +2,7 @@
 {% block content %}
 <div class="page-heading">
   <div><div class="eyebrow">DISCOVERY · POLITE PUBLIC WEB CRAWLING</div><h1>Amharic web crawler</h1><p class="page-subtitle">Add public seed pages, then let the local worker follow relevant links and build corpus evidence.</p></div>
-  <span id="crawl-state" class="step-tag">{{ status.run.state if status.run else 'IDLE' }}</span>
+  <span id="crawl-state" class="step-tag">{{ 'FINALIZING' if status.finalizing else status.run.state if status.run else 'IDLE' }}</span>
 </div>
 
 <section class="result-metrics crawl-metrics">
@@ -21,7 +21,7 @@
 <div class="crawler-layout">
   <section class="panel form-panel">
     <div class="panel-heading"><div><h2>Start a crawl</h2><p>Seed URLs are explicit; the worker never starts network activity by itself.</p></div><span class="step-tag">01 / SEEDS</span></div>
-    <form method="post" class="stack-form">
+    <form method="post" class="stack-form crawler-action-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="action" value="start">
       <label>Public seed URLs<textarea name="seeds" rows="5" placeholder="https://example.org/amharic-news&#10;https://example.net/sitemap.xml"></textarea><small>One URL per line. RSS and sitemap XML links are followed. Only public HTTP/HTTPS destinations are allowed.</small></label>
@@ -36,14 +36,14 @@
         <label>Disk quota (MB)<input type="number" name="disk_quota_mb" min="64" value="2048"></label>
       </div>
       <label class="check-row"><input type="checkbox" name="use_browser_fallback"><span><strong>Render JavaScript pages</strong><small>Optional Playwright Chromium; fetches remain subject to robots, public-IP, byte and timeout limits.</small></span></label>
-      <button class="button button-primary full-button" type="submit">Start crawler <span>→</span></button>
+      <button class="button button-primary full-button" type="submit" data-crawler-action="start" {% if not status.controls.start %}disabled title="Wait for the current crawl to finish before starting another."{% endif %}>Start crawler <span>→</span></button>
     </form>
   </section>
   <aside class="side-column">
     <section class="panel form-panel"><div class="panel-heading"><div><h2>Worker controls</h2><p>Pause preserves the URL frontier in SQLite.</p></div></div>
       <div class="crawl-controls">
         {% for action, label, css in [('pause', 'Pause', 'button'), ('resume', 'Resume', 'button button-primary'), ('stop', 'Stop', 'button button-danger')] %}
-        <form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="action" value="{{ action }}"><button class="{{ css }}" type="submit">{{ label }}</button></form>
+        <form method="post" class="crawler-action-form"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="action" value="{{ action }}"><button class="{{ css }}" type="submit" data-crawler-action="{{ action }}" {% if not status.controls[action] %}disabled{% endif %}>{{ label }}</button></form>
         {% endfor %}
       </div>
       <form method="post" class="stack-form add-seeds-form"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="action" value="add_seeds"><label>Add seed URLs<textarea name="seeds" rows="3" placeholder="https://public.example/am/..."></textarea></label><button class="button" type="submit">Add to active frontier</button></form>
@@ -89,6 +89,16 @@
 
 <script>
 (() => {
+  let actionSubmitting = false;
+  const actionForms = document.querySelectorAll('.crawler-action-form');
+  actionForms.forEach(form => form.addEventListener('submit', () => {
+    if (actionSubmitting) return;
+    actionSubmitting = true;
+    document.querySelectorAll('.crawler-action-form button[type="submit"]').forEach(button => {
+      button.disabled = true;
+    });
+  }));
+
   const update = async () => {
     try {
       const response = await fetch('{{ url_for("crawler_status_api") }}', {cache: 'no-store'});
@@ -96,7 +106,15 @@
       const data = await response.json();
       const m = data.metrics || {};
       const set = (id, value) => { const node = document.getElementById(id); if (node) node.textContent = value; };
-      set('crawl-state', data.run ? data.run.state.toUpperCase() : 'IDLE');
+      set('crawl-state', data.finalizing ? 'FINALIZING' : data.run ? data.run.state.toUpperCase() : 'IDLE');
+      if (!actionSubmitting) {
+        document.querySelectorAll('[data-crawler-action]').forEach(button => {
+          const action = button.dataset.crawlerAction;
+          if (data.controls && Object.hasOwn(data.controls, action)) {
+            button.disabled = !data.controls[action];
+          }
+        });
+      }
       set('metric-pages', Number(m.pages || 0).toLocaleString());
       set('metric-hit-rate', `${(Number(data.amharic_hit_rate || 0) * 100).toFixed(1)}%`);
       set('metric-rate', Number(data.pages_per_second || 0).toFixed(2));
