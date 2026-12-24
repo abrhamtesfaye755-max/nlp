@@ -417,8 +417,8 @@ class CandidateStore:
                         first_seen_utc, last_seen_utc)
                        VALUES (?, ?, ?, 1, ?, ?)
                        ON CONFLICT(canonical_key) DO UPDATE SET
-                         frequency=frequency+excluded.frequency,
-                         document_count=document_count+1,
+                         frequency=lexicon_entries.frequency+excluded.frequency,
+                         document_count=lexicon_entries.document_count+1,
                          last_seen_utc=excluded.last_seen_utc""",
                     (canonical_key, surface, frequency, now, now),
                 )
@@ -981,7 +981,7 @@ class CandidateStore:
                            VALUES (?, ?, ?, ?, ?, ?, ?)
                            ON CONFLICT(canonical_key) DO UPDATE SET
                              surface_form=excluded.surface_form,
-                             confidence=max(confidence, excluded.confidence),
+                             confidence=max(verified_words.confidence, excluded.confidence),
                              match_type=excluded.match_type,
                              decision_id=excluded.decision_id,
                              provenance_json=excluded.provenance_json,
