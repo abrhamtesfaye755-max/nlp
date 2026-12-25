@@ -2,7 +2,7 @@
 {% block content %}
 <div class="page-heading">
   <div><div class="eyebrow">DISCOVERY · POLITE PUBLIC WEB CRAWLING</div><h1>Amharic web crawler</h1><p class="page-subtitle">Add public seed pages, then let the local worker follow relevant links and build corpus evidence.</p></div>
-  <span id="crawl-state" class="step-tag">{{ 'FINALIZING' if status.finalizing else status.run.state if status.run else 'IDLE' }}</span>
+  <span id="crawl-state" class="step-tag">{{ status.display_state }}</span>
 </div>
 
 <section class="result-metrics crawl-metrics">
@@ -14,9 +14,10 @@
   <div><span id="metric-queue" class="result-stat">{{ status.metrics.queued|number }}</span><small>queued URLs</small></div>
 </section>
 
-{% if status.run and status.run.state == 'error' %}
-<div class="flash error" role="status"><span>!</span>The last crawl stopped during processing. After deploying a fix, use Resume to retry any URLs still in the queue.</div>
-{% endif %}
+<div id="crawl-notice" class="flash error" role="status" {% if not status.notice %}hidden{% endif %}>
+  <span>!</span><div><strong id="crawl-notice-title">{{ status.notice.title if status.notice else '' }}</strong>
+  <div id="crawl-notice-message">{{ status.notice.message if status.notice else '' }}</div></div>
+</div>
 
 <div class="crawler-layout">
   <section class="panel form-panel">
@@ -106,7 +107,13 @@
       const data = await response.json();
       const m = data.metrics || {};
       const set = (id, value) => { const node = document.getElementById(id); if (node) node.textContent = value; };
-      set('crawl-state', data.finalizing ? 'FINALIZING' : data.run ? data.run.state.toUpperCase() : 'IDLE');
+      set('crawl-state', data.display_state || 'IDLE');
+      const notice = document.getElementById('crawl-notice');
+      if (notice) {
+        notice.hidden = !data.notice;
+        set('crawl-notice-title', data.notice ? data.notice.title : '');
+        set('crawl-notice-message', data.notice ? data.notice.message : '');
+      }
       if (!actionSubmitting) {
         document.querySelectorAll('[data-crawler-action]').forEach(button => {
           const action = button.dataset.crawlerAction;

@@ -134,6 +134,7 @@ h1 { margin-bottom: 5px; font-size: 26px; letter-spacing: -.9px; line-height: 1.
 .page-footer { margin-top: auto; }
 .flash-stack { display: grid; gap: 7px; margin: 0 0 16px; }
 .flash { display: flex; align-items: center; gap: 9px; padding: 10px 12px; border: 1px solid #dcefe9; border-radius: 7px; color: #347967; background: #f0faf6; font-size: 10px; }
+.flash[hidden] { display: none; }
 .flash > span { display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; color: white; background: #53a98c; font-size: 9px; font-weight: 700; }
 .flash.error { border-color: #f0d9dc; color: #9e4f59; background: #fff5f6; }.flash.error > span { background: #cf6e79; }
 .flash.info { border-color: #dce5f0; color: #536d8c; background: #f3f7fc; }.flash.info > span { background: #738eae; }

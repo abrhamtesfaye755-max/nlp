@@ -32,7 +32,7 @@ import unicodedata
 
 from .learning import CorpusLearner
 from .normalization import Normalizer, is_ethiopic_letter
-from .storage import CandidateStore, utc_now
+from .storage import CandidateStore, is_storage_full, utc_now
 
 
 USER_AGENT = "FidelCorpusBot/0.1 (+local research; robots.txt respected)"
@@ -710,6 +710,33 @@ class CrawlerEngine:
             await asyncio.gather(*(self._process(item) for item in items))
 
 
+def crawl_error_notice(message: str | None) -> dict[str, str]:
+    """Translate stored worker errors into actions a page visitor can take."""
+    detail = str(message or "")
+    lowered = detail.casefold()
+    if is_storage_full(detail):
+        limit = re.search(r"project size limit \((\d+\s*mb)\)", detail, re.IGNORECASE)
+        capacity = f" ({limit.group(1)})" if limit else ""
+        return {
+            "kind": "storage",
+            "title": "Database storage limit reached",
+            "message": (
+                f"The database could not save more crawl data because its storage limit{capacity} was reached. "
+                "Free space in Neon or increase the project storage limit, then select Resume. "
+                "Queued URLs remain available."
+            ),
+        }
+    if "disk_quota_exceeded" in lowered:
+        return {
+            "kind": "quota", "title": "Crawler disk quota reached",
+            "message": "Increase the configured disk quota or free local space before resuming the crawl.",
+        }
+    return {
+        "kind": "processing", "title": "Crawl stopped during processing",
+        "message": "The worker encountered an error. Resume can retry queued URLs if work remains.",
+    }
+
+
 class CrawlerController:
     """Single-process worker controller; database frontier survives restarts."""
 
@@ -723,7 +750,16 @@ class CrawlerController:
         self._run_id: str | None = None
         self._config: CrawlConfig | None = None
         self._finalizing_run_id: str | None = None
-        self.store.recover_crawl_run()
+        self._worker_error: tuple[str, str] | None = None
+        try:
+            self.store.recover_crawl_run()
+        except Exception as exc:
+            if not is_storage_full(exc):
+                raise
+            latest = self.store.latest_crawl_run()
+            if latest and latest["state"] in {"running", "stopping"}:
+                self._worker_error = (str(latest["run_id"]), f"{type(exc).__name__}: {exc}")
+            logger.warning("crawl recovery deferred because database storage is full")
 
     def _prepare_items(self, urls: Sequence[str], depth: int = 0) -> list[dict[str, Any]]:
         items = []
@@ -740,6 +776,15 @@ class CrawlerController:
                 "discovered_from": None,
             })
         return items
+
+    def _latest_run(self) -> dict[str, Any] | None:
+        latest = self.store.latest_crawl_run()
+        if latest and self._worker_error and self._worker_error[0] == latest["run_id"]:
+            latest = dict(latest)
+            detail = self._worker_error[1]
+            latest["error_message"] = detail
+            latest["state"] = "complete" if detail.startswith("crawl complete;") else "error"
+        return latest
 
     def start(self, seeds: Sequence[str], config: CrawlConfig) -> tuple[str, int, int]:
         config.validate()
@@ -762,6 +807,7 @@ class CrawlerController:
                 self.store.update_crawl_run(run_id, "stopped", "all seeds already exist in the active frontier")
                 raise ValueError("All seed URLs were already present in the frontier.")
             self._run_id, self._config = run_id, config
+            self._worker_error = None
             logger.info("crawl started run_id=%s seeds=%s max_pages=%s", run_id, inserted, config.max_pages)
             self._stop.clear()
             self._pause.clear()
@@ -820,14 +866,28 @@ class CrawlerController:
                 try:
                     CorpusLearner(self.store, self.normalizer).rebuild()
                 except Exception as exc:
-                    self.store.update_crawl_run(run_id, "error", f"crawl complete; model refresh failed: {exc}")
+                    logger.exception("crawl model refresh failed run_id=%s", run_id)
+                    self._record_worker_error(run_id, exc, completed=True)
         except Exception as exc:
             logger.exception("crawl failed run_id=%s error_type=%s", run_id, type(exc).__name__)
-            self.store.update_crawl_run(run_id, "error", f"{type(exc).__name__}: {exc}")
+            self._record_worker_error(run_id, exc)
         finally:
             with self._lock:
                 if self._finalizing_run_id == run_id:
                     self._finalizing_run_id = None
+
+    def _record_worker_error(self, run_id: str, exc: Exception, completed: bool = False) -> None:
+        detail = f"{type(exc).__name__}: {exc}"
+        if completed:
+            detail = f"crawl complete; model refresh failed: {detail}"
+        with self._lock:
+            self._worker_error = (run_id, detail)
+        try:
+            self.store.update_crawl_run(run_id, "complete" if completed else "error", detail)
+        except Exception:
+            # A full database may also reject the status update. Keep the error
+            # visible in this process until the database can accept writes.
+            logger.exception("could not persist crawl error run_id=%s", run_id)
 
     def pause(self) -> bool:
         with self._lock:
@@ -844,7 +904,7 @@ class CrawlerController:
 
     def resume(self) -> bool:
         with self._lock:
-            latest = self.store.latest_crawl_run()
+            latest = self._latest_run()
             if latest is None:
                 return False
             if self._thread and self._thread.is_alive():
@@ -859,16 +919,18 @@ class CrawlerController:
             if latest["state"] not in {"paused", "stopped", "error"}:
                 return False
             config = CrawlConfig.from_mapping(latest["config"])
-            if self.store.crawl_run_queued(str(latest["run_id"])) == 0:
+            pending = self.store.crawl_stats(str(latest["run_id"]))
+            if pending["queued"] + pending["fetching"] == 0:
                 return False
             if self.store.crawl_run_processed(str(latest["run_id"])) >= config.max_pages:
                 return False
             run_id = str(latest["run_id"])
             self.store.reset_fetching_frontier()
+            self.store.update_crawl_run(run_id, "running")
             self._run_id, self._config = run_id, config
+            self._worker_error = None
             self._stop.clear()
             self._pause.clear()
-            self.store.update_crawl_run(run_id, "running")
             self._launch(run_id, config)
             return True
 
@@ -888,7 +950,7 @@ class CrawlerController:
 
     def status(self) -> dict[str, Any]:
         with self._lock:
-            latest = self.store.latest_crawl_run()
+            latest = self._latest_run()
             worker_active = bool(self._thread and self._thread.is_alive())
             finalizing = bool(
                 worker_active and latest
@@ -902,7 +964,7 @@ class CrawlerController:
                 int(CrawlConfig.from_mapping(latest["config"]).max_pages)
                 if latest else 0
             )
-            resumable_work = bool(queued and processed < max_pages)
+            resumable_work = bool((queued + int(metrics["fetching"])) and processed < max_pages)
             controls = {
                 "start": not worker_active and state not in {"running", "stopping"},
                 "pause": worker_active and state == "running" and not finalizing,
@@ -918,6 +980,31 @@ class CrawlerController:
         status["worker_active"] = worker_active
         status["finalizing"] = finalizing
         status["controls"] = controls
+        detail = str(latest.get("error_message") or "") if latest else ""
+        status["notice"] = None
+        if latest and (latest["state"] == "error" or detail.startswith("crawl complete;")):
+            notice = crawl_error_notice(detail)
+            if detail.startswith("crawl complete;"):
+                notice["title"] = "Crawl completed, model update failed"
+                notice["message"] = (
+                    "The crawl data was saved, but the learned model could not be updated. "
+                    + ("Free database space or increase the Neon storage limit, then rebuild the model."
+                       if notice["kind"] == "storage" else "Rebuild the model from the Learned model page.")
+                )
+            elif not controls["resume"] and notice["kind"] == "processing":
+                notice["message"] = "The worker encountered an error. Start a new crawl if no queued work remains."
+            if notice["kind"] == "storage" and not queued and not metrics["fetching"] and latest["state"] == "error":
+                notice["message"] = (
+                    "The database could not save more crawl data because its storage limit was reached. "
+                    "Free space in Neon or increase the project storage limit before starting another crawl."
+                )
+            status["notice"] = notice
+        status["display_state"] = (
+            "FINALIZING" if finalizing else
+            "STORAGE LIMIT" if status["notice"] and status["notice"]["kind"] == "storage"
+            and latest and latest["state"] == "error" else
+            str(latest["state"]).upper() if latest else "IDLE"
+        )
         if latest:
             try:
                 start = datetime.fromisoformat(str(latest["started_at_utc"]))

@@ -18,6 +18,15 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def is_storage_full(error: BaseException | str) -> bool:
+    """Recognize database capacity errors across SQLite and PostgreSQL."""
+    detail = f"{type(error).__name__}: {error}".casefold()
+    return any(text in detail for text in (
+        "diskfull", "disk full", "database or disk is full", "project size limit",
+        "could not extend file", "no space left on device",
+    ))
+
+
 def json_text(value: Any) -> str:
     def safe(item: Any) -> Any:
         if isinstance(item, float) and not math.isfinite(item):
@@ -319,7 +328,16 @@ class CandidateStore:
                 "decision_id INTEGER PRIMARY KEY AUTOINCREMENT,",
                 "decision_id BIGSERIAL PRIMARY KEY,",
             )
-            self._conn.executescript(pg_schema)
+            try:
+                self._conn.executescript(pg_schema)
+            except Exception as exc:
+                if not is_storage_full(exc):
+                    raise
+                # An existing full database can still serve the dashboard.
+                # Fail startup if the required schema has never been created.
+                for table in ("store_settings", "crawl_runs", "crawl_frontier", "pages",
+                              "documents", "document_texts", "lexicon_entries", "learned_models"):
+                    self._conn.execute(f"SELECT 1 FROM {table} LIMIT 0")
         else:
             self._conn = sqlite3.connect(path, timeout=30.0, check_same_thread=False)
             self._conn.row_factory = sqlite3.Row

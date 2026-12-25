@@ -27,7 +27,7 @@ from flask import (
 from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.utils import secure_filename
 
-from .crawler import CrawlConfig, CrawlerController
+from .crawler import CrawlConfig, CrawlerController, crawl_error_notice
 from .learning import CorpusLearner, load_character_lm, load_word_lm
 from .linguistics import Verifier
 from .normalization import Normalizer
@@ -123,7 +123,12 @@ def create_app(db_path: str | None = None) -> Flask:
             try:
                 learned = CorpusLearner(store, normalizer).rebuild()
             except Exception as exc:
-                flash(f"Model rebuild failed: {exc}", "error")
+                notice = crawl_error_notice(f"{type(exc).__name__}: {exc}")
+                flash(
+                    "Model rebuild failed. " + notice["message"] if notice["kind"] == "storage"
+                    else "Model rebuild failed. Please try again or review the application logs.",
+                    "error",
+                )
             else:
                 flash(
                     f"Saved a new corpus brain snapshot: "
@@ -138,7 +143,12 @@ def create_app(db_path: str | None = None) -> Flask:
                 CorpusLearner(store, normalizer).rebuild()
                 snapshot = store.load_learned_model()
             except Exception as exc:
-                flash(f"Initial model build failed: {exc}", "error")
+                notice = crawl_error_notice(f"{type(exc).__name__}: {exc}")
+                flash(
+                    "Initial model build failed. " + notice["message"] if notice["kind"] == "storage"
+                    else "Initial model build failed. Please review the application logs.",
+                    "error",
+                )
         return render_template(
             "learning.html",
             title="Learned model",
@@ -495,6 +505,11 @@ def create_app(db_path: str | None = None) -> Flask:
                     raise ValueError("Unknown crawler action.")
             except (TypeError, ValueError, RuntimeError) as exc:
                 flash(str(exc), "error")
+            except Exception as exc:
+                notice = crawl_error_notice(f"{type(exc).__name__}: {exc}")
+                if notice["kind"] not in {"storage", "quota"}:
+                    raise
+                flash(notice["message"], "error")
             return redirect(url_for("crawler_page"))
         status = crawler.status()
         return render_template(
